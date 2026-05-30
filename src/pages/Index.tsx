@@ -37,6 +37,7 @@ const Index = () => {
         <HeroSection />
         <AboutSection />
         <ProjectsSection />
+        <CodingStatsCard />
         <AchievementsSection />
         <ExperienceSection />
         <SkillsSection />
