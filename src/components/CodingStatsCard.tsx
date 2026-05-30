@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Code2, ExternalLink } from 'lucide-react';
+import { Code2, ExternalLink, Loader2 } from 'lucide-react';
 import {
   Tooltip,
   TooltipContent,
@@ -7,20 +7,26 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip';
 
-const LEETCODE_URL = 'https://leetcode.com/u/Kiran_1013/';
-const GFG_URL = 'https://www.geeksforgeeks.org/profile/shirishalagftl';
-const LEETCODE_API = 'https://leetcode-stats-api.herokuapp.com/Kiran_1013';
-const GFG_API = 'https://geeks-for-geeks-api.vercel.app/shirishalagftl';
-const CACHE_KEY = 'coding_stats_cache_v1';
-const TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
+const LEETCODE_USERNAME = 'Kiran_1013';
+const GFG_USERNAME = 'shirishalagftl';
 
-type Stats = { leetcode: number; gfg: number; fetchedAt: number };
+const LEETCODE_URL = `https://leetcode.com/u/${LEETCODE_USERNAME}/`;
+const GFG_URL = `https://www.geeksforgeeks.org/user/${GFG_USERNAME}/`;
+
+// CORS-enabled, no API key required
+const LEETCODE_API = `https://leetcode-api-faisalshohag.vercel.app/${LEETCODE_USERNAME}`;
+// Public CORS proxy to fetch GFG profile HTML (no working public JSON API exists)
+const GFG_PROXY = `https://cors.eu.org/https://www.geeksforgeeks.org/user/${GFG_USERNAME}/`;
+
+const CACHE_KEY = 'coding_stats_cache_v2';
+const TTL_MS = 12 * 60 * 60 * 1000; // 12h
+
+type Stats = { leetcode: number | null; gfg: number | null; fetchedAt: number };
 
 const readCache = (): Stats | null => {
   try {
     const raw = localStorage.getItem(CACHE_KEY);
-    if (!raw) return null;
-    return JSON.parse(raw) as Stats;
+    return raw ? (JSON.parse(raw) as Stats) : null;
   } catch {
     return null;
   }
@@ -37,25 +43,26 @@ const writeCache = (s: Stats) => {
 const fetchLeetcode = async (): Promise<number | null> => {
   try {
     const res = await fetch(LEETCODE_API);
-    if (!res.ok) return null;
     const data = await res.json();
-    return typeof data?.totalSolved === 'number' ? data.totalSolved : null;
-  } catch {
+    console.log('[CodingStats] LeetCode API response:', data);
+    const n = data?.totalSolved ?? data?.solvedProblem ?? null;
+    return typeof n === 'number' ? n : null;
+  } catch (err) {
+    console.error('[CodingStats] LeetCode fetch failed:', err);
     return null;
   }
 };
 
 const fetchGfg = async (): Promise<number | null> => {
   try {
-    const res = await fetch(GFG_API);
-    if (!res.ok) return null;
-    const data = await res.json();
-    const total =
-      data?.info?.totalProblemsSolved ??
-      data?.totalProblemsSolved ??
-      null;
-    return typeof total === 'number' ? total : null;
-  } catch {
+    const res = await fetch(GFG_PROXY);
+    const html = await res.text();
+    const match = html.match(/total_problems_solved\\?":\s*(\d+)/);
+    const n = match ? parseInt(match[1], 10) : null;
+    console.log('[CodingStats] GFG scrape result:', { found: !!match, total: n });
+    return typeof n === 'number' && !Number.isNaN(n) ? n : null;
+  } catch (err) {
+    console.error('[CodingStats] GFG fetch failed:', err);
     return null;
   }
 };
@@ -67,37 +74,38 @@ const CodingStatsCard = () => {
 
   useEffect(() => {
     const now = Date.now();
-    if (cached && now - cached.fetchedAt < TTL_MS) return;
-
+    if (cached && now - cached.fetchedAt < TTL_MS) {
+      setLoading(false);
+      return;
+    }
     let cancelled = false;
+    setLoading(true);
     (async () => {
       const [lc, gfg] = await Promise.all([fetchLeetcode(), fetchGfg()]);
       if (cancelled) return;
       const next: Stats = {
-        leetcode: lc ?? cached?.leetcode ?? 0,
-        gfg: gfg ?? cached?.gfg ?? 0,
+        leetcode: lc ?? cached?.leetcode ?? null,
+        gfg: gfg ?? cached?.gfg ?? null,
         fetchedAt: now,
       };
-      // Only persist if at least one fetch succeeded, else keep old cache
-      if (lc !== null || gfg !== null) {
-        writeCache(next);
-        setStats(next);
-      } else if (cached) {
-        setStats(cached);
-      }
+      if (lc !== null || gfg !== null) writeCache(next);
+      setStats(next);
       setLoading(false);
     })();
-
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const lc = stats?.leetcode ?? 0;
-  const gfg = stats?.gfg ?? 0;
-  const total = lc + gfg;
-  const displayTotal = total > 0 ? `${total}+` : loading ? '…' : '0';
+  const lc = stats?.leetcode;
+  const gfg = stats?.gfg;
+  const total =
+    lc !== null && lc !== undefined && gfg !== null && gfg !== undefined
+      ? lc + gfg
+      : (lc ?? 0) + (gfg ?? 0);
+  const hasAny = (lc ?? 0) + (gfg ?? 0) > 0;
+  const displayTotal = loading && !hasAny ? '…' : `${total}+`;
 
   return (
     <section className="section-spacing pt-0">
@@ -105,34 +113,44 @@ const CodingStatsCard = () => {
         <TooltipProvider delayDuration={150}>
           <Tooltip>
             <TooltipTrigger asChild>
-              <a
-                href={LEETCODE_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label="View LeetCode profile - coding stats"
-                className="retro-card group block p-6 md:p-8 transition-all hover:-translate-y-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-              >
+              <div className="retro-card group block p-6 md:p-8 transition-all hover:-translate-y-1">
                 <div className="flex items-center justify-between gap-4 flex-wrap">
                   <div className="flex items-center gap-4">
                     <div className="p-3 rounded-lg bg-primary/20 border-2 border-primary/40">
-                      <Code2 className="w-7 h-7 text-primary" />
+                      {loading && !hasAny ? (
+                        <Loader2 className="w-7 h-7 text-primary animate-spin" />
+                      ) : (
+                        <Code2 className="w-7 h-7 text-primary" />
+                      )}
                     </div>
                     <div>
                       <div className="text-3xl md:text-4xl font-bold gradient-text retro-text">
                         {displayTotal} DSA Problems Solved
                       </div>
                       <div className="text-sm text-muted-foreground mt-1">
-                        Across LeetCode & GeeksforGeeks · hover for breakdown
+                        {loading && !hasAny
+                          ? 'Fetching latest stats…'
+                          : 'Across LeetCode & GeeksforGeeks · hover for breakdown'}
                       </div>
                     </div>
                   </div>
 
                   <div className="flex items-center gap-2">
                     <a
+                      href={LEETCODE_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label="View LeetCode profile"
+                      className="flex items-center gap-1 px-3 py-2 rounded-md bg-primary text-primary-foreground font-bold text-xs border-2 border-primary-foreground/20 hover:opacity-90 transition-opacity"
+                      style={{ boxShadow: 'var(--shadow-retro-sm)' }}
+                    >
+                      LeetCode
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                    <a
                       href={GFG_URL}
                       target="_blank"
                       rel="noopener noreferrer"
-                      onClick={(e) => e.stopPropagation()}
                       aria-label="View GeeksforGeeks profile"
                       className="flex items-center gap-1 px-3 py-2 rounded-md bg-accent text-accent-foreground font-bold text-xs border-2 border-accent-foreground/20 hover:opacity-90 transition-opacity"
                       style={{ boxShadow: 'var(--shadow-retro-sm)' }}
@@ -140,24 +158,19 @@ const CodingStatsCard = () => {
                       GFG
                       <ExternalLink className="w-3 h-3" />
                     </a>
-                    <span
-                      className="flex items-center gap-1 px-3 py-2 rounded-md bg-primary text-primary-foreground font-bold text-xs border-2 border-primary-foreground/20"
-                      style={{ boxShadow: 'var(--shadow-retro-sm)' }}
-                    >
-                      LeetCode
-                      <ExternalLink className="w-3 h-3" />
-                    </span>
                   </div>
                 </div>
-              </a>
+              </div>
             </TooltipTrigger>
             <TooltipContent side="bottom" className="text-sm">
               <div className="space-y-1">
                 <div>
-                  <span className="font-bold">LeetCode:</span> {lc} Problems
+                  <span className="font-bold">LeetCode:</span>{' '}
+                  {lc === null || lc === undefined ? 'unavailable' : `${lc} Problems`}
                 </div>
                 <div>
-                  <span className="font-bold">GeeksforGeeks:</span> {gfg} Problems
+                  <span className="font-bold">GeeksforGeeks:</span>{' '}
+                  {gfg === null || gfg === undefined ? 'unavailable' : `${gfg} Problems`}
                 </div>
               </div>
             </TooltipContent>
