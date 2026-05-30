@@ -15,10 +15,16 @@ const GFG_URL = `https://www.geeksforgeeks.org/user/${GFG_USERNAME}/`;
 
 // CORS-enabled, no API key required
 const LEETCODE_API = `https://leetcode-api-faisalshohag.vercel.app/${LEETCODE_USERNAME}`;
-// Public CORS proxy to fetch GFG profile HTML (no working public JSON API exists)
-const GFG_PROXY = `https://cors.eu.org/https://www.geeksforgeeks.org/user/${GFG_USERNAME}/`;
+// Public CORS proxies (tried in order) for GFG profile HTML — no working public JSON API exists
+const GFG_TARGET = `https://www.geeksforgeeks.org/user/${GFG_USERNAME}/`;
+const GFG_PROXIES = [
+  `https://cors.eu.org/${GFG_TARGET}`,
+  `https://api.codetabs.com/v1/proxy/?quest=${encodeURIComponent(GFG_TARGET)}`,
+  `https://api.allorigins.win/raw?url=${encodeURIComponent(GFG_TARGET)}`,
+  `https://corsproxy.io/?${encodeURIComponent(GFG_TARGET)}`,
+];
 
-const CACHE_KEY = 'coding_stats_cache_v2';
+const CACHE_KEY = 'coding_stats_cache_v3';
 const TTL_MS = 12 * 60 * 60 * 1000; // 12h
 
 type Stats = { leetcode: number | null; gfg: number | null; fetchedAt: number };
@@ -53,18 +59,29 @@ const fetchLeetcode = async (): Promise<number | null> => {
   }
 };
 
+const extractGfgSolved = (html: string): number | null => {
+  const match = html.match(/total_problems_solved\\?"\s*:\s*(\d+)/);
+  return match ? parseInt(match[1], 10) : null;
+};
+
 const fetchGfg = async (): Promise<number | null> => {
-  try {
-    const res = await fetch(GFG_PROXY);
-    const html = await res.text();
-    const match = html.match(/total_problems_solved\\?":\s*(\d+)/);
-    const n = match ? parseInt(match[1], 10) : null;
-    console.log('[CodingStats] GFG scrape result:', { found: !!match, total: n });
-    return typeof n === 'number' && !Number.isNaN(n) ? n : null;
-  } catch (err) {
-    console.error('[CodingStats] GFG fetch failed:', err);
-    return null;
+  for (const proxy of GFG_PROXIES) {
+    try {
+      const res = await fetch(proxy);
+      if (!res.ok) {
+        console.warn('[CodingStats] GFG proxy non-OK', proxy, res.status);
+        continue;
+      }
+      const html = await res.text();
+      const n = extractGfgSolved(html);
+      console.log('[CodingStats] GFG scrape via', proxy, '→', n);
+      if (typeof n === 'number' && !Number.isNaN(n)) return n;
+    } catch (err) {
+      console.warn('[CodingStats] GFG proxy failed', proxy, err);
+    }
   }
+  console.error('[CodingStats] GFG fetch failed: all proxies exhausted');
+  return null;
 };
 
 const CodingStatsCard = () => {
@@ -74,21 +91,30 @@ const CodingStatsCard = () => {
 
   useEffect(() => {
     const now = Date.now();
-    if (cached && now - cached.fetchedAt < TTL_MS) {
+    // Re-fetch if cache is stale OR if a platform is still missing a real count
+    const cacheFresh = cached && now - cached.fetchedAt < TTL_MS;
+    const cacheComplete = !!cached && !!cached.leetcode && !!cached.gfg;
+    if (cacheFresh && cacheComplete) {
       setLoading(false);
       return;
     }
     let cancelled = false;
-    setLoading(true);
+    if (!cached) setLoading(true);
     (async () => {
-      const [lc, gfg] = await Promise.all([fetchLeetcode(), fetchGfg()]);
+      // Only re-fetch the platforms that don't have a usable cached value
+      const needLc = !cached?.leetcode;
+      const needGfg = !cached?.gfg;
+      const [lc, gfg] = await Promise.all([
+        needLc ? fetchLeetcode() : Promise.resolve(cached?.leetcode ?? null),
+        needGfg ? fetchGfg() : Promise.resolve(cached?.gfg ?? null),
+      ]);
       if (cancelled) return;
       const next: Stats = {
         leetcode: lc ?? cached?.leetcode ?? null,
         gfg: gfg ?? cached?.gfg ?? null,
         fetchedAt: now,
       };
-      if (lc !== null || gfg !== null) writeCache(next);
+      if (next.leetcode !== null || next.gfg !== null) writeCache(next);
       setStats(next);
       setLoading(false);
     })();
