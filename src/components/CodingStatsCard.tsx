@@ -15,10 +15,16 @@ const GFG_URL = `https://www.geeksforgeeks.org/user/${GFG_USERNAME}/`;
 
 // CORS-enabled, no API key required
 const LEETCODE_API = `https://leetcode-api-faisalshohag.vercel.app/${LEETCODE_USERNAME}`;
-// Public CORS proxy to fetch GFG profile HTML (no working public JSON API exists)
-const GFG_PROXY = `https://cors.eu.org/https://www.geeksforgeeks.org/user/${GFG_USERNAME}/`;
+// Public CORS proxies (tried in order) for GFG profile HTML — no working public JSON API exists
+const GFG_TARGET = `https://www.geeksforgeeks.org/user/${GFG_USERNAME}/`;
+const GFG_PROXIES = [
+  `https://cors.eu.org/${GFG_TARGET}`,
+  `https://api.codetabs.com/v1/proxy/?quest=${encodeURIComponent(GFG_TARGET)}`,
+  `https://api.allorigins.win/raw?url=${encodeURIComponent(GFG_TARGET)}`,
+  `https://corsproxy.io/?${encodeURIComponent(GFG_TARGET)}`,
+];
 
-const CACHE_KEY = 'coding_stats_cache_v2';
+const CACHE_KEY = 'coding_stats_cache_v3';
 const TTL_MS = 12 * 60 * 60 * 1000; // 12h
 
 type Stats = { leetcode: number | null; gfg: number | null; fetchedAt: number };
